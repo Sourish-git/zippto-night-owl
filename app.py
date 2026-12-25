@@ -65,36 +65,19 @@ h1,h2,h3{{font-family:'Plus Jakarta Sans',sans-serif!important}}
 .stMarkdown,.stMarkdown p,.stMarkdown li,h1,h2,h3{{color:#F8FAFC}}
 </style>""", unsafe_allow_html=True)
 
-SQL = [
-    """SELECT count(*) AS delivered_orders FROM clean""",
-    """SELECT city, round(sum(gmv),2) AS gmv, round(sum(refund_amt),2) AS refunds, round(sum(gmv-refund_amt),2) AS net_gmv
-FROM clean WHERE since_launch GROUP BY city ORDER BY net_gmv DESC""",
-    """SELECT round(100.0*avg(is_night::INT),2) AS night_share_pct FROM clean WHERE since_launch""",
-    """SELECT is_night, round(avg(gmv),2) AS aov FROM clean WHERE since_launch GROUP BY is_night ORDER BY is_night DESC""",
-    """SELECT is_night, round(100.0*avg((delivered_minutes<=promised_minutes)::INT),2) AS on_time_pct
-FROM clean WHERE since_launch GROUP BY is_night ORDER BY is_night DESC""",
-    """WITH t AS (SELECT is_night, city, count(*) orders, sum(gmv) gmv, sum(discount) discount, sum(net_rev) net_rev,
-   sum(rider) rider, sum(packaging) packaging, sum(refund_amt) refunds FROM econ WHERE since_launch GROUP BY ALL),
-u AS (SELECT t.*, CASE WHEN is_night THEN s.night_store_cost ELSE 0 END AS store_cost FROM t JOIN store_cost s USING(city))
-SELECT is_night, round(sum(net_rev-rider-packaging-store_cost)/sum(orders),2) AS margin_per_order
-FROM u GROUP BY is_night ORDER BY is_night DESC""",
-    """WITH t AS (SELECT is_night, city, count(*) orders, sum(gmv) gmv, sum(discount) discount, sum(net_rev) net_rev,
-   sum(rider) rider, sum(packaging) packaging, sum(refund_amt) refunds FROM econ WHERE since_launch GROUP BY ALL),
-u AS (SELECT t.*, CASE WHEN is_night THEN s.night_store_cost ELSE 0 END AS store_cost FROM t JOIN store_cost s USING(city))
-SELECT city, round((net_rev-rider-packaging-store_cost)/orders,2) AS margin_per_night_order
-FROM u WHERE is_night ORDER BY margin_per_night_order LIMIT 4""",
-    """SELECT count(*) AS night_customers, count(*) FILTER (WHERE n>=2) AS repeaters,
- round(100.0*count(*) FILTER (WHERE n>=2)/count(*),2) AS repeat_rate_pct
-FROM (SELECT customer_id, count(*) n FROM clean WHERE since_launch AND is_night GROUP BY customer_id)""",
-    """SELECT is_night, round(100.0*sum(refund_amt)/sum(gmv),3) AS refund_rate_pct
-FROM clean WHERE since_launch GROUP BY is_night ORDER BY is_night DESC""",
-    """SELECT (SELECT count(*) FROM std) - (SELECT count(*) FROM dedup) AS duplicate_rows_removed""",
-    """SELECT count(*) AS raw_utc_rows FROM orders WHERE created_at LIKE '%Z'""",
-    """WITH users AS (SELECT experiment_group, count(*) n FROM experiment_assignment GROUP BY 1),
-o AS (SELECT a.experiment_group, count(*) k FROM clean c JOIN experiment_assignment a USING(customer_id)
-  WHERE c.is_night AND c.since_launch GROUP BY 1),
-r AS (SELECT experiment_group, n, k, k*1.0/n AS per_user FROM users JOIN o USING(experiment_group))
-SELECT *, round(100*(per_user/(SELECT per_user FROM r WHERE experiment_group='control')-1),2) AS lift_pct FROM r ORDER BY 1""",
+CODE = [
+    "a1 = pd.DataFrame({'delivered_orders': [len(clean)]}); a1",
+    "s = clean[clean.since_launch]\na2 = s.groupby('city')[['gmv', 'refund_amt']].sum()\na2['net_gmv'] = a2.gmv - a2.refund_amt\na2 = a2.sort_values('net_gmv', ascending=False).round(2).reset_index(); a2",
+    "a3 = pd.DataFrame({'night_share_pct': [round(100 * clean[clean.since_launch].is_night.mean(), 2)]}); a3",
+    "a4 = clean[clean.since_launch].groupby('is_night').gmv.mean().round(2).sort_index(ascending=False).reset_index(name='aov'); a4",
+    "s = clean[clean.since_launch]\non_time = s.delivered_minutes <= s.promised_minutes\na5 = (100 * on_time.groupby(s.is_night).mean()).round(2).sort_index(ascending=False).reset_index(name='on_time_pct'); a5",
+    "def margin_table(by):\n    t = econ[econ.since_launch].groupby(by).agg(orders=('order_id', 'size'), gmv=('gmv', 'sum'), discount=('discount', 'sum'),\n        net_rev=('net_rev', 'sum'), rider=('rider', 'sum'), packaging=('packaging', 'sum'), refunds=('refund_amt', 'sum')).reset_index()\n    t = t.merge(store_cost[['city', 'night_store_cost']], on='city')\n    t['store_cost'] = np.where(t.is_night, t.night_store_cost, 0)\n    t['margin'] = t.net_rev - t.rider - t.packaging - t.store_cost\n    return t\n\nt = margin_table(['is_night', 'city']).groupby('is_night')[['margin', 'orders']].sum()\na6 = (t.margin / t.orders).round(2).sort_index(ascending=False).reset_index(name='margin_per_order'); a6",
+    "def margin_table(by):\n    t = econ[econ.since_launch].groupby(by).agg(orders=('order_id', 'size'), gmv=('gmv', 'sum'), discount=('discount', 'sum'),\n        net_rev=('net_rev', 'sum'), rider=('rider', 'sum'), packaging=('packaging', 'sum'), refunds=('refund_amt', 'sum')).reset_index()\n    t = t.merge(store_cost[['city', 'night_store_cost']], on='city')\n    t['store_cost'] = np.where(t.is_night, t.night_store_cost, 0)\n    t['margin'] = t.net_rev - t.rider - t.packaging - t.store_cost\n    return t\n\nt = margin_table(['is_night', 'city'])\nt = t[t.is_night]\na7 = t.assign(margin_per_night_order=(t.margin / t.orders).round(2)).sort_values('margin_per_night_order')\na7 = a7[['city', 'margin_per_night_order']].reset_index(drop=True); a7",
+    "n = clean[clean.since_launch & clean.is_night].groupby('customer_id').size()\na8 = pd.DataFrame({'night_customers': [len(n)], 'repeaters': [(n >= 2).sum()], 'repeat_rate_pct': [round(100 * (n >= 2).mean(), 2)]}); a8",
+    "t = clean[clean.since_launch].groupby('is_night')[['refund_amt', 'gmv']].sum()\na9 = (100 * t.refund_amt / t.gmv).round(3).sort_index(ascending=False).reset_index(name='refund_rate_pct'); a9",
+    "a10 = pd.DataFrame({'duplicate_rows_removed': [len(orders) - len(dedup)]}); a10",
+    "a11 = pd.DataFrame({'raw_utc_rows': [orders.created_at.str.endswith('Z').sum()]}); a11",
+    "night = clean[clean.since_launch & clean.is_night].merge(assignment, on='customer_id')\na12 = pd.DataFrame({'n': assignment.experiment_group.value_counts(), 'k': night.experiment_group.value_counts()})\na12['per_user'] = a12.k / a12.n\na12['lift_pct'] = (100 * (a12.per_user / a12.per_user['control'] - 1)).round(2)\na12 = a12.rename_axis('experiment_group').sort_index().reset_index(); a12",
 ]
 
 
@@ -496,14 +479,14 @@ with tabs[3]:
         ("Raw UTC rows", "102,224", "SELECT count(*) FROM orders WHERE created_at LIKE '%Z'"),
         ("Night orders per assigned user", "Free 0.7467, control 0.6501, lift 14.85%",
          "SELECT a.experiment_group, count(c.order_id)*1.0/count(DISTINCT a.customer_id) FROM experiment_assignment a LEFT JOIN clean c ON a.customer_id=c.customer_id AND c.is_night AND c.since_launch GROUP BY 1")]
-    qa = [(a, b, sql) for (a, b, _), sql in zip(qa, SQL)]
+    qa = [(a, b, sql) for (a, b, _), sql in zip(qa, CODE)]
     q = pd.DataFrame([(i, a, b) for i, (a, b, _) in enumerate(qa, 1)], columns=["Q", "Question", "Answer"])
     find = st.text_input("Search the 12 answers")
     table(q[q.Question.str.contains(find, case=False, regex=False) | q.Answer.str.contains(find, case=False, regex=False)])
-    with st.expander("SQL viewer"):
+    with st.expander("Code viewer (pandas)"):
         i = st.selectbox("Question", range(12), format_func=lambda j: f"Q{j + 1}. {qa[j][0]}")
-        st.code(qa[i][2], language="sql")
-        st.caption("Tables clean, econ and store_cost are built in the notebook.")
+        st.code(qa[i][2], language="python")
+        st.caption("clean, econ and store_cost are tables built in the notebook.")
 
 with tabs[4]:
     p = df[df.since & df.city.isin(cities)]
@@ -554,7 +537,7 @@ with tabs[4]:
     source = d[d.since] if m == "Margin per order" else d
     table(source.groupby(by).agg(value=metric[m]).reset_index().round(3))
     cols = st.columns(3)
-    card("Where AI helped", "Data profiling, cleaning logic, SQL, margin build-up, experiment tests, memo draft and dashboard code.", cols[0])
+    card("Where AI helped", "Data profiling, cleaning logic, pandas code, margin build-up, experiment tests, memo draft and dashboard code.", cols[0])
     card("How it was checked", "Notebook assertions on duplicates and refunds; the 12 answers were recalculated in pandas (by the same AI) and matched.", cols[1])
     card("Where AI was wrong", "An early AI query seemed to show night orders before launch. They were refund rows stamped 6 hours after evening orders.", cols[2])
 
